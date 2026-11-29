@@ -43,9 +43,15 @@ from an allowed host both answer. Remove: `sudo systemctl disable --now spark-fi
 
 Docker can start before DHCP assigns the Spark's LAN IP. spark-llm publishes 8000 on that IP only (S6), so its start
 fails with `failed to bind host port <LAN IP>:8000/tcp: cannot assign requested address`, and Docker doesn't
-retry (seen 2026-11-17). Grafana is unaffected because it uses host networking. `host/llm-boot-start.sh` runs
-`@reboot` from the user's crontab (`make schedule`): it reads `SPARK_HOST` from the deployed `inventory.env`, waits for that IP and Docker, then starts spark-llm only if its last
-start failed, so a deliberate `docker stop` is kept. No sudo. Alternative with sudo: `net.ipv4.ip_nonlocal_bind=1`.
+retry (seen 2026-11-17). In a second form (seen 2026-11-27, Docker 29.6.2), the start succeeds but the container
+is left without a network endpoint: it runs and reports healthy (the healthcheck is internal), yet
+`docker port spark-llm` is empty and `InferenceEndpointDown` fires. `docker restart` keeps that state; only
+`docker compose up -d --force-recreate llm` fixes it. Grafana is unaffected because it uses host networking.
+
+`host/llm-boot-start.sh` runs `@reboot` from the user's crontab (`make schedule`): it reads `SPARK_HOST` from the
+deployed `inventory.env` and waits for that IP and Docker. It then starts spark-llm if its last start failed, or
+recreates it if it is running without its 8000 port. A deliberate `docker stop` is kept. No sudo. Alternative with
+sudo: `net.ipv4.ip_nonlocal_bind=1`.
 
 ## GPU fault: "GPU requires reset" (Xid 119)
 

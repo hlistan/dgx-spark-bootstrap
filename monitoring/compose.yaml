@@ -63,7 +63,7 @@ services:
 
   node-exporter:
     <<: *common
-    image: prom/node-exporter:v1.12.1
+    image: prom/node-exporter:v1.13.1
     container_name: spark-node-exporter
     mem_limit: 128m
     pid: host

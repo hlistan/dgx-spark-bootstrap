@@ -1,0 +1,13 @@
+# Turn off Energy-Efficient Ethernet on the onboard RTL8127 (enP7s7) at every boot. With EEE on, the link flapped
+# and the LLM endpoint dropped (2026-12-01). Install: host/README.md "EEE off".
+[Unit]
+Description=Disable EEE on enP7s7 (RTL8127 link flaps)
+After=sys-subsystem-net-devices-enP7s7.device
+BindsTo=sys-subsystem-net-devices-enP7s7.device
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/ethtool --set-eee enP7s7 eee off
+
+[Install]
+WantedBy=sys-subsystem-net-devices-enP7s7.device multi-user.target

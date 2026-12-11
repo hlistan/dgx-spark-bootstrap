@@ -52,7 +52,7 @@ Edit `.env`:
 |---|---|
 | `SPARK_BIND_IP` | the Spark's LAN IP, same as `SPARK_HOST` in `inventory.env` |
 | `SPARK_API_KEY` | the generated key; give the same value to every client |
-| `LLM_IMAGE` | keep `nvcr.io/nvidia/vllm:26.10.pre1-py3` (NVIDIA's recipe image for this model) |
+| `LLM_IMAGE` | keep `nvcr.io/nvidia/vllm:26.11-py3` (vLLM 0.33; S4 says why not the recipe's 26.10.pre1) |
 | `HF_TOKEN` | optional (models are public; a token avoids download rate limits) |
 
 ## Step 5 — Pull  [Spark]

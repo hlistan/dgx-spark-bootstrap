@@ -1,0 +1,16 @@
+# Cap the GB10 graphics clock at 2200 MHz at every boot. `nvidia-smi -lgc` is lost at reboot.
+# Why: acpitz reached 88–92 °C under load (2026-12-03 to 12-11), the range where community reports of log-less
+# hard power-offs start. Measured cost on 26.11: none within noise (2026-12-11). Install: host/README.md.
+[Unit]
+Description=Cap GB10 GPU clock at 2200 MHz (thermal headroom)
+After=nvidia-persistenced.service
+Wants=nvidia-persistenced.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/nvidia-smi -lgc 300,2200
+ExecStop=/usr/bin/nvidia-smi -rgc
+
+[Install]
+WantedBy=multi-user.target

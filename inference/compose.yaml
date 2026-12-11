@@ -41,13 +41,12 @@ services:
     # NVIDIA's validated recipe for Qwen3.8-27B NVFP4 on a 128 GB Spark (local-ai-inference-recipes,
     # 2026-10-19: 37 tok/s decode, AgentPerf multi-turn replay with prefix caching on), with our port, name, key
     # and 256k context (native for Qwen3.8, no YaRN; the recipe uses 128k, S4). Prefix caching (on by default) is
-    # safe with the DFlash2 drafter only on images with vllm#55601 (26.10.pre1 carries it; upstream from v0.32.0);
+    # safe with the DFlash2 drafter only on images with vllm#55601 (upstream from v0.32.0; 26.11 has 0.33.0);
     # without it every cache hit returns corrupted text (vllm#60174). GPU util 0.60 is on purpose: 0.70+ hung
     # nodes during startup autotune. Draft length 7 measured best here (k=4 and k=10 were ~17% slower, S4).
-    # Video off (no client sends it; images keep the default 999): this dev build predates the 0.31.0 fixes for
-    # GHSA-vxqj-p4gw-9h4c / GHSA-894j-wg8m-63h8. A request-set num_frames=-1 or video_backend=openpangu decodes
-    # unbounded frames, and /tokenize is outside the API key. With video 0, the count check rejects the request before
-    # decoding.
+    # Video off (no client sends it; images keep the default 999). Set when the image was a dev build without the
+    # 0.31.0 fixes for GHSA-vxqj-p4gw-9h4c / GHSA-894j-wg8m-63h8 (unbounded frame decoding, /tokenize is outside the
+    # API key); 0.33 has them, and it stays off as defence in depth.
     entrypoint: ["vllm", "serve"]
     # The recipe's JSON flags stay on one line each (splitting them would change the argv and recreate the container).
     # yamllint disable rule:line-length

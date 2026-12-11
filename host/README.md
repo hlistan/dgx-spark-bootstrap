@@ -1,6 +1,6 @@
 # Host — config that needs sudo on the Spark
 
-Ubuntu 24.04.5 (DGX OS), kernel 7.0.0-nvidia, driver 580.178.04, CUDA 13.0. The SSH user is in the `docker` group;
+Ubuntu 24.04.5 (DGX OS), kernel 7.0.0-nvidia, driver 580.196.07, CUDA 13.0. The SSH user is in the `docker` group;
 nothing in `make` needs sudo — the steps below do, run them yourself on the Spark.
 
 ## Firewall — `firewall/spark-firewall.{sh,service}` (S3, S6)
@@ -38,6 +38,18 @@ from an allowed host both answer. Remove: `sudo systemctl disable --now spark-fi
 - `vm.swappiness=1` in `/etc/sysctl.d/90-spark.conf` (2026-11-17): at the default 60 the kernel swapped out
   ~14 M pages a day with 24+ GiB still available (`SparkSwapping`). Swap stays enabled for real emergencies.
   `echo 'vm.swappiness=1' | sudo tee /etc/sysctl.d/90-spark.conf && sudo sysctl --system`
+- GPU clock cap 2200 MHz, `clock-cap/spark-gpu-clock-cap.service` (2026-12-11): acpitz reached 88–92 °C under
+  load, the range where community reports of GB10 hard power-offs start (NVIDIA forum 384492, 377365). Measured on
+  NGC vLLM 26.11: decode / ctx32k / conc4 47.4 / 45.4 / 129.0 tok/s capped vs 45.5 / 42.9 / 130.3 uncapped, so no
+  cost within noise. Applies at once, no restart needed. Check: graphics clock under load ≤ 2200 MHz
+  (`nvidia-smi --query-gpu=clocks.sm --format=csv`). Remove: `sudo systemctl disable --now spark-gpu-clock-cap`.
+  `cd ~/spark/host/clock-cap && sudo install -m 644 spark-gpu-clock-cap.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now spark-gpu-clock-cap`
+- EEE off on the onboard NIC, `eee/spark-eee-off.service` (2026-12-11): the RTL8127 (`enP7s7`) flapped with
+  Energy-Efficient Ethernet on and the LLM endpoint dropped (2026-12-01; community: NVIDIA forum 354764). A plain
+  `ethtool --set-eee` is lost at reboot, so the unit applies it at every boot. Check: `ethtool --show-eee enP7s7`.
+  Enabling it on a running box drops the link for about 3 s. spark-llm then loses its published port (second form of
+  the boot race below), so finish with `cd ~/spark/inference && docker compose up -d --force-recreate llm`.
+  `cd ~/spark/host/eee && sudo install -m 644 spark-eee-off.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now spark-eee-off`
 
 ## Boot race: spark-llm doesn't start after a reboot
 

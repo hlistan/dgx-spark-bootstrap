@@ -46,6 +46,12 @@ images carrying vllm#55601 (NGC 26.10.pre1; upstream from v0.32.0) — without i
 (vllm#60174), so `LLM_IMAGE` stays on the recipe's tag. Video input is disabled (`--limit-mm-per-prompt video 0`):
 this build predates the 0.31.0 fixes for GHSA-vxqj-p4gw-9h4c / GHSA-894j-wg8m-63h8.
 
+**2026-12-11: image → NGC vLLM 26.11 (`26.11-py3`, vLLM 0.33.0, built 2026-11-13).** 26.10.pre1 (0.31.0 dev) is
+open to CVE-2026-115912 and -115915, fixed in 0.32.0. 0.33 carries vllm#55601, so prefix caching with the drafter
+stays safe. The recipe's flags, config keys, DFlash method and parsers were checked against the image before the
+switch; the command is unchanged. Video stays off. Rollback: `LLM_IMAGE=nvcr.io/nvidia/vllm:26.10.pre1-py3` in
+`~/spark/inference/.env`, then `make inference-up`.
+
 ## S5 — Coding only: one model, no voice, no fallback (2026-11-02)
 
 The box serves coding clients only. Removed: the voice stack (Qwen3-ASR-1.7B, Chatterbox TTS behind the Caddy

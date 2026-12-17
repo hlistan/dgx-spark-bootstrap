@@ -1,13 +1,17 @@
-# Turn off Energy-Efficient Ethernet on the onboard RTL8127 (enP7s7) at every boot. With EEE on, the link flapped
-# and the LLM endpoint dropped (2026-12-01). Install: host/README.md "EEE off".
 [Unit]
-Description=Disable EEE on enP7s7 (RTL8127 link flaps)
+Description=Keep EEE off on enP7s7 (RTL8127 link flaps)
+# The r8127 driver turns EEE back on when the link comes up, which can be after this runs at boot (seen
+# 2026-12-16: unit at 11:16:20, link up at 11:16:25, EEE left on). spark-eee-off.timer re-checks every minute.
 After=sys-subsystem-net-devices-enP7s7.device
-BindsTo=sys-subsystem-net-devices-enP7s7.device
+ConditionPathExists=/sys/class/net/enP7s7
 
 [Service]
 Type=oneshot
-ExecStart=/usr/sbin/ethtool --set-eee enP7s7 eee off
+# Wait for the carrier (up to 60 s), then switch EEE off only if it is on: each change drops the link for ~3 s,
+# so the every-minute check must not touch a link that is already right. ($$ is a literal $ for systemd.)
+ExecStart=/bin/sh -c 'for i in $$(seq 60); do [ "$$(cat /sys/class/net/enP7s7/carrier 2>/dev/null)" = 1 ] && break; sleep 1; done; \
+  if /usr/sbin/ethtool --show-eee enP7s7 | grep -q "EEE status: enabled"; then \
+    /usr/sbin/ethtool --set-eee enP7s7 eee off && echo "EEE was on; switched off"; fi'
 
 [Install]
-WantedBy=sys-subsystem-net-devices-enP7s7.device multi-user.target
+WantedBy=multi-user.target

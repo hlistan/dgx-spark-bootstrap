@@ -44,12 +44,16 @@ from an allowed host both answer. Remove: `sudo systemctl disable --now spark-fi
   cost within noise. Applies at once, no restart needed. Check: graphics clock under load ≤ 2200 MHz
   (`nvidia-smi --query-gpu=clocks.sm --format=csv`). Remove: `sudo systemctl disable --now spark-gpu-clock-cap`.
   `cd ~/spark/host/clock-cap && sudo install -m 644 spark-gpu-clock-cap.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now spark-gpu-clock-cap`
-- EEE off on the onboard NIC, `eee/spark-eee-off.service` (2026-12-11): the RTL8127 (`enP7s7`) flapped with
-  Energy-Efficient Ethernet on and the LLM endpoint dropped (2026-12-01; community: NVIDIA forum 354764). A plain
-  `ethtool --set-eee` is lost at reboot, so the unit applies it at every boot. Check: `ethtool --show-eee enP7s7`.
-  Enabling it on a running box drops the link for about 3 s. spark-llm then loses its published port (second form of
-  the boot race below), so finish with `cd ~/spark/inference && docker compose up -d --force-recreate llm`.
-  `cd ~/spark/host/eee && sudo install -m 644 spark-eee-off.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now spark-eee-off`
+- EEE off on the onboard NIC, `eee/spark-eee-off.{service,timer}` (2026-12-11, timer 2026-12-17): the RTL8127
+  (`enP7s7`) flapped with Energy-Efficient Ethernet on and the LLM endpoint dropped (2026-12-01; community: NVIDIA
+  forum 354764). A plain `ethtool --set-eee` is lost at reboot, and the driver turns EEE back on when the link comes
+  up. A boot-only unit lost that race on 2026-12-16 (unit 11:16:20, link up 11:16:25, EEE left on). So the timer
+  runs the service every minute: it waits for the carrier and switches EEE off only if it is on, logging
+  `EEE was on; switched off` (`journalctl -u spark-eee-off`). Each switch drops the link for about 3 s, and spark-llm
+  can lose its published port; the `--watch` cron job of the boot race below recreates it within 2 minutes.
+  Check: `ethtool --show-eee enP7s7` shows `disabled`; `systemctl list-timers spark-eee-off`.
+  `cd ~/spark/host/eee && sudo install -m 644 spark-eee-off.service spark-eee-off.timer /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl disable spark-eee-off.service; sudo systemctl enable --now spark-eee-off.timer`
+  (the service is started by the timer only; `disable` removes the old 2026-12-11 boot links).
 
 ## Boot race: spark-llm doesn't start after a reboot
 
@@ -60,10 +64,20 @@ is left without a network endpoint: it runs and reports healthy (the healthcheck
 `docker port spark-llm` is empty and `InferenceEndpointDown` fires. `docker restart` keeps that state; only
 `docker compose up -d --force-recreate llm` fixes it. Grafana is unaffected because it uses host networking.
 
-`host/llm-boot-start.sh` runs `@reboot` from the user's crontab (`make schedule`): it reads `SPARK_HOST` from the
-deployed `inventory.env` and waits for that IP and Docker. It then starts spark-llm if its last start failed, or
-recreates it if it is running without its 8000 port. A deliberate `docker stop` is kept. No sudo. Alternative with
-sudo: `net.ipv4.ip_nonlocal_bind=1`.
+On 2026-12-16 a third case appeared: after the first form, a plain `docker start` produced the second form, and the
+endpoint stayed down for 20 h until the operator recreated it.
+
+`host/llm-boot-start.sh` runs from the user's crontab (`make schedule`) in two ways:
+- `@reboot`: waits up to 10 minutes for `SPARK_HOST` (from the deployed `inventory.env`) and Docker, plus 10 s to
+  settle, then checks once.
+- `--watch`, every 2 minutes: checks only if the IP and Docker are already up, and is silent when all is well. This
+  also covers port loss after a link drop.
+
+If spark-llm's last start failed, or it is running without its 8000 port, the script runs
+`docker compose up -d --force-recreate llm`, the only repair that fixes every form, and checks that the port is
+published. Each action is a line in `~/spark-reports/cron.log`. At most 3 recreates an hour
+(`~/spark-reports/llm-recreate.log`), so a fault the recreate can't fix doesn't reload the model every 2 minutes. A
+deliberate `docker stop` or `compose down` is kept. No sudo. Alternative with sudo: `net.ipv4.ip_nonlocal_bind=1`.
 
 ## GPU fault: "GPU requires reset" (Xid 119)
 

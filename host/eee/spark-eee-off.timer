@@ -1,0 +1,10 @@
+[Unit]
+Description=Re-check every minute that EEE is off on enP7s7
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

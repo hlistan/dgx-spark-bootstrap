@@ -27,7 +27,13 @@ on this box 2026-11-02) and is what the community dashboard is built on. GPU mem
   Fed by `spark_analysis_check` (one series per check) and the other `spark_analysis_*` / `spark_bench_*` metrics.
 - **DGX Spark — inference + GB10** (`dgx-spark-vllm`) — [RodriMora/dgx-spark-grafana-dashboard](https://github.com/RodriMora/dgx-spark-grafana-dashboard)
   (MIT) @ `0ea0656`, patched by `grafana/vendor-dashboards.py`: a **Model** variable (so a second vLLM model can be told apart) injected into
-  every `vllm:*` query. The "cloud-equivalent cost" cards are upstream's pricing assumptions — informational only.
+  every `vllm:*` query, and a **target output speed** (variable *Target output tok/s*, default 100, 2026-12-18):
+  - a dashed target line on **OUTPUT TOKENS / SEC OVER TIME**, now a full-width band under the gauges;
+  - **OUTPUT SPEED vs TARGET**: mean output tok/s over the time range as % of the target (idle time counts as 0);
+  - **DISPERSION vs TARGET**: root-mean-square deviation from the target as % of it (0 % = always on target;
+    green < 10 %, yellow < 25 %). Together they show whether the box stays busy near its optimum.
+  The target is a textbox: change it in the dashboard for a session; the default lives in `vendor-dashboards.py`.
+  The "cloud-equivalent cost" cards are upstream's pricing assumptions — informational only.
 - **Node Exporter Full** — grafana.com [1860](https://grafana.com/grafana/dashboards/1860) rev 45 (Apache-2.0).
 
 License texts and the changes made to both: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).

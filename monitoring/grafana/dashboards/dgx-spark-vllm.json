@@ -1450,22 +1450,29 @@
    "id": 44,
    "type": "timeseries",
    "title": "OUTPUT TOKENS / SEC OVER TIME",
-   "description": "Interactive output/decode token throughput over time. Hover to inspect exact output tokens per second while preserving the top-row OUTPUT TOKENS / SEC headline.",
+   "description": "Output (decode) tokens per second, all requests summed, against the target (dashed, variable Target output tok/s). Near optimal use is a line that stays close to the target: dips mean idle time or long prefills, spikes above it are short bursts.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
    },
    "gridPos": {
-    "h": 6,
-    "w": 8,
-    "x": 16,
-    "y": 13
+    "h": 7,
+    "w": 24,
+    "x": 0,
+    "y": 19
    },
    "targets": [
     {
      "expr": "sum(rate(vllm:generation_tokens_total{model_name=~\"$model\"}[$__rate_interval]))",
      "refId": "A",
      "legendFormat": "output tokens/sec",
+     "editorMode": "code",
+     "range": true
+    },
+    {
+     "expr": "vector($target_tps)",
+     "refId": "B",
+     "legendFormat": "target",
      "editorMode": "code",
      "range": true
     }
@@ -1537,6 +1544,39 @@
         }
        }
       ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "target"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "fixedColor": "#FF9830",
+         "mode": "fixed"
+        }
+       },
+       {
+        "id": "custom.lineStyle",
+        "value": {
+         "fill": "dash",
+         "dash": [
+          10,
+          10
+         ]
+        }
+       },
+       {
+        "id": "custom.lineWidth",
+        "value": 2
+       },
+       {
+        "id": "custom.fillOpacity",
+        "value": 0
+       }
+      ]
      }
     ]
    },
@@ -1579,7 +1619,7 @@
     "h": 7,
     "w": 8,
     "x": 0,
-    "y": 19
+    "y": 26
    },
    "targets": [
     {
@@ -1728,7 +1768,7 @@
     "h": 7,
     "w": 8,
     "x": 8,
-    "y": 19
+    "y": 26
    },
    "targets": [
     {
@@ -1870,7 +1910,7 @@
     "h": 7,
     "w": 8,
     "x": 16,
-    "y": 19
+    "y": 26
    },
    "targets": [
     {
@@ -1945,7 +1985,7 @@
     "h": 7,
     "w": 8,
     "x": 0,
-    "y": 26
+    "y": 33
    },
    "targets": [
     {
@@ -2094,7 +2134,7 @@
     "h": 7,
     "w": 8,
     "x": 8,
-    "y": 26
+    "y": 33
    },
    "targets": [
     {
@@ -2258,25 +2298,25 @@
     "h": 7,
     "w": 8,
     "x": 16,
-    "y": 26
+    "y": 33
    },
    "targets": [
     {
-     "expr": "histogram_quantile(0.50, sum by (le) (rate(vllm:e{model_name=~\"$model\"}2e_request_latency_seconds_bucket[$__rate_interval])))",
+     "expr": "histogram_quantile(0.50, sum by (le) (rate(vllm:e2e_request_latency_seconds_bucket{model_name=~\"$model\"}[$__rate_interval])))",
      "refId": "A",
      "legendFormat": "p50",
      "editorMode": "code",
      "range": true
     },
     {
-     "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:e{model_name=~\"$model\"}2e_request_latency_seconds_bucket[$__rate_interval])))",
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:e2e_request_latency_seconds_bucket{model_name=~\"$model\"}[$__rate_interval])))",
      "refId": "B",
      "legendFormat": "p95",
      "editorMode": "code",
      "range": true
     },
     {
-     "expr": "histogram_quantile(0.99, sum by (le) (rate(vllm:e{model_name=~\"$model\"}2e_request_latency_seconds_bucket[$__rate_interval])))",
+     "expr": "histogram_quantile(0.99, sum by (le) (rate(vllm:e2e_request_latency_seconds_bucket{model_name=~\"$model\"}[$__rate_interval])))",
      "refId": "C",
      "legendFormat": "p99",
      "editorMode": "code",
@@ -2422,7 +2462,7 @@
     "h": 7,
     "w": 8,
     "x": 0,
-    "y": 33
+    "y": 40
    },
    "targets": [
     {
@@ -2586,7 +2626,7 @@
     "h": 7,
     "w": 8,
     "x": 8,
-    "y": 33
+    "y": 40
    },
    "targets": [
     {
@@ -2743,7 +2783,7 @@
     "h": 7,
     "w": 8,
     "x": 16,
-    "y": 33
+    "y": 40
    },
    "targets": [
     {
@@ -2861,7 +2901,7 @@
     "h": 7,
     "w": 8,
     "x": 0,
-    "y": 40
+    "y": 47
    },
    "targets": [
     {
@@ -2979,7 +3019,7 @@
     "h": 7,
     "w": 8,
     "x": 8,
-    "y": 40
+    "y": 47
    },
    "targets": [
     {
@@ -3051,7 +3091,7 @@
     "h": 7,
     "w": 8,
     "x": 16,
-    "y": 40
+    "y": 47
    },
    "targets": [
     {
@@ -3123,7 +3163,7 @@
     "h": 7,
     "w": 8,
     "x": 0,
-    "y": 47
+    "y": 54
    },
    "targets": [
     {
@@ -3202,7 +3242,7 @@
     "h": 7,
     "w": 8,
     "x": 8,
-    "y": 47
+    "y": 54
    },
    "targets": [
     {
@@ -3352,7 +3392,7 @@
     "h": 7,
     "w": 8,
     "x": 16,
-    "y": 47
+    "y": 54
    },
    "targets": [
     {
@@ -3479,7 +3519,7 @@
     "h": 6,
     "w": 4,
     "x": 0,
-    "y": 54
+    "y": 61
    },
    "targets": [
     {
@@ -3545,7 +3585,7 @@
     "h": 6,
     "w": 4,
     "x": 4,
-    "y": 54
+    "y": 61
    },
    "targets": [
     {
@@ -3647,7 +3687,7 @@
     "h": 6,
     "w": 4,
     "x": 8,
-    "y": 54
+    "y": 61
    },
    "targets": [
     {
@@ -3749,7 +3789,7 @@
     "h": 6,
     "w": 6,
     "x": 12,
-    "y": 54
+    "y": 61
    },
    "targets": [
     {
@@ -3913,7 +3953,7 @@
     "h": 6,
     "w": 6,
     "x": 18,
-    "y": 54
+    "y": 61
    },
    "targets": [
     {
@@ -4062,7 +4102,7 @@
     "h": 7,
     "w": 8,
     "x": 0,
-    "y": 60
+    "y": 67
    },
    "targets": [
     {
@@ -4204,7 +4244,7 @@
     "h": 7,
     "w": 8,
     "x": 8,
-    "y": 60
+    "y": 67
    },
    "targets": [
     {
@@ -4346,7 +4386,7 @@
     "h": 7,
     "w": 4,
     "x": 16,
-    "y": 60
+    "y": 67
    },
    "targets": [
     {
@@ -4488,7 +4528,7 @@
     "h": 7,
     "w": 4,
     "x": 20,
-    "y": 60
+    "y": 67
    },
    "targets": [
     {
@@ -4565,7 +4605,7 @@
     "h": 1,
     "w": 24,
     "x": 0,
-    "y": 67
+    "y": 74
    },
    "panels": []
   },
@@ -4626,7 +4666,7 @@
     "h": 6,
     "w": 6,
     "x": 0,
-    "y": 68
+    "y": 75
    },
    "targets": [
     {
@@ -4695,7 +4735,7 @@
     "h": 6,
     "w": 6,
     "x": 6,
-    "y": 68
+    "y": 75
    },
    "targets": [
     {
@@ -4764,7 +4804,7 @@
     "h": 6,
     "w": 6,
     "x": 12,
-    "y": 68
+    "y": 75
    },
    "targets": [
     {
@@ -4833,7 +4873,7 @@
     "h": 6,
     "w": 6,
     "x": 18,
-    "y": 68
+    "y": 75
    },
    "targets": [
     {
@@ -4935,7 +4975,7 @@
     "h": 7,
     "w": 12,
     "x": 0,
-    "y": 74
+    "y": 81
    },
    "targets": [
     {
@@ -5037,7 +5077,7 @@
     "h": 7,
     "w": 12,
     "x": 12,
-    "y": 74
+    "y": 81
    },
    "targets": [
     {
@@ -5170,7 +5210,7 @@
     "h": 7,
     "w": 12,
     "x": 0,
-    "y": 81
+    "y": 88
    },
    "targets": [
     {
@@ -5279,7 +5319,7 @@
     "h": 7,
     "w": 12,
     "x": 12,
-    "y": 81
+    "y": 88
    },
    "targets": [
     {
@@ -5381,7 +5421,7 @@
     "h": 7,
     "w": 12,
     "x": 0,
-    "y": 88
+    "y": 95
    },
    "targets": [
     {
@@ -5483,7 +5523,7 @@
     "h": 7,
     "w": 12,
     "x": 12,
-    "y": 88
+    "y": 95
    },
    "targets": [
     {
@@ -5606,7 +5646,7 @@
     "h": 6,
     "w": 12,
     "x": 0,
-    "y": 95
+    "y": 102
    },
    "targets": [
     {
@@ -5708,7 +5748,7 @@
     "h": 6,
     "w": 12,
     "x": 12,
-    "y": 95
+    "y": 102
    },
    "targets": [
     {
@@ -5726,6 +5766,146 @@
      "range": true
     }
    ]
+  },
+  {
+   "id": 201,
+   "type": "gauge",
+   "title": "OUTPUT SPEED vs TARGET",
+   "description": "Mean output tok/s over the dashboard time range as % of the target (100 % = on target on average). Idle minutes count as 0 tok/s, so a box that waits for work scores low.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "h": 6,
+    "w": 4,
+    "x": 16,
+    "y": 13
+   },
+   "targets": [
+    {
+     "expr": "100 * avg_over_time(sum(rate(vllm:generation_tokens_total{model_name=~\"$model\"}[1m]))[$__range:30s]) / $target_tps",
+     "refId": "A",
+     "instant": true,
+     "range": false,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "thresholds"
+     },
+     "decimals": 0,
+     "min": 0,
+     "max": 150,
+     "noValue": "—",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": 0
+       },
+       {
+        "color": "orange",
+        "value": 70
+       },
+       {
+        "color": "green",
+        "value": 90
+       }
+      ]
+     },
+     "unit": "percent"
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "orientation": "auto",
+    "showThresholdLabels": false,
+    "showThresholdMarkers": true,
+    "sizing": "auto",
+    "minVizHeight": 75,
+    "minVizWidth": 75
+   }
+  },
+  {
+   "id": 202,
+   "type": "gauge",
+   "title": "DISPERSION vs TARGET",
+   "description": "How far output tok/s strays from the target over the dashboard time range: the root-mean-square deviation from the target, as % of the target, at 30 s resolution. 0 % = always exactly on target. It counts both an offset and instability, in either direction; see OUTPUT SPEED vs TARGET for which side. Green < 10 %, yellow < 25 %, red ≥ 25 %.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "h": 6,
+    "w": 4,
+    "x": 20,
+    "y": 13
+   },
+   "targets": [
+    {
+     "expr": "100 * sqrt(avg_over_time(((sum(rate(vllm:generation_tokens_total{model_name=~\"$model\"}[1m])) - $target_tps) ^ 2)[$__range:30s])) / $target_tps",
+     "refId": "A",
+     "instant": true,
+     "range": false,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "thresholds"
+     },
+     "decimals": 0,
+     "min": 0,
+     "max": 100,
+     "noValue": "—",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": 0
+       },
+       {
+        "color": "yellow",
+        "value": 10
+       },
+       {
+        "color": "red",
+        "value": 25
+       }
+      ]
+     },
+     "unit": "percent"
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "orientation": "auto",
+    "showThresholdLabels": false,
+    "showThresholdMarkers": true,
+    "sizing": "auto",
+    "minVizHeight": 75,
+    "minVizWidth": 75
+   }
   }
  ],
  "refresh": "5s",
@@ -5770,6 +5950,17 @@
       "qwen3.8-27b"
      ]
     }
+   },
+   {
+    "name": "target_tps",
+    "label": "Target output tok/s",
+    "type": "textbox",
+    "query": "100",
+    "current": {
+     "text": "100",
+     "value": "100"
+    },
+    "description": "Output tokens/s target for the gauges and the dashed line (all requests summed)"
    }
   ]
  },

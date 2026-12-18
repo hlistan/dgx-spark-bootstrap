@@ -13,8 +13,9 @@ this repository and come under their own licenses.
 - Source: <https://github.com/RodriMora/dgx-spark-grafana-dashboard> at commit
   `0ea065652f861d4e7a7156bae2ee084ab491a2e8`
 - License: MIT
-- Changes made here: a `model` template variable added and injected into every `vllm:*` query; uid, title and tags
-  set; numeric id removed.
+- Changes made here: a `model` template variable added and injected into every `vllm:*` query; a `target_tps`
+  variable, a target line on OUTPUT TOKENS / SEC OVER TIME (moved to a full-width band) and two gauges against it
+  added; uid, title and tags set; numeric id removed.
 
 ```text
 MIT License

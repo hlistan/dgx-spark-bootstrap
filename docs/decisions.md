@@ -52,6 +52,21 @@ stays safe. The recipe's flags, config keys, DFlash method and parsers were chec
 switch; the command is unchanged. Video stays off. Rollback: `LLM_IMAGE=nvcr.io/nvidia/vllm:26.10.pre1-py3` in
 `~/spark/inference/.env`, then `make inference-up`.
 
+**2026-12-18: GPU util 0.60 → 0.72, `--long-prefill-token-threshold 832`.** Three days of Prometheus data showed
+two modes. With the working set inside the 926k-token pool: prefix-cache hits 93–97 %, 45–76 tok/s generated,
+TTFT 4–10 s. With 5–6 live agent sessions (prompt median ~99k, p90 ~188k tokens) the pool overflowed (KV 85–98 %):
+idle sessions lost their prefix, and on this hybrid model a lost tail checkpoint means a full re-prefill (align
+mode keeps the GDN state only at the prompt end). Hits fell to 15–60 %, the GPU recomputed ~800 tok/s of prompt,
+every step became a 2048-token prefill chunk (ITL ~1.5 s), and generation fell to 13–17 tok/s with TTFT 130–170 s.
+Fixes: a ~40 % bigger KV pool (0.72, +~15 GiB; ~40 GiB was idle; lint now allows ≤ 0.75), and long prefills capped at
+half a hybrid block per step while others decode; `--enable-prompt-tokens-details` lets clients see per-request
+cached tokens. Rejected for now: CPU KV offload (`--kv-offloading-size`; on
+unified memory it is the same LPDDR5x, so it only adds copies, and hybrid + DFlash on 0.33 is unvalidated) and
+raising `--max-num-batched-tokens` (slower on GB10). The rest is client-side: a live-session cap, earlier compaction
+and a stable prompt prefix (research_notes/2026-12-18-kv-thrash.md). Rollback: `LLM_GPU_UTIL=0.60` in
+`~/spark/inference/.env`; if startup stalls in autotune for > 20 min, that is the first suspect. Alert
+`VllmPrefixCacheThrash` watches for a recurrence.
+
 ## S5 — Coding only: one model, no voice, no fallback (2026-11-02)
 
 The box serves coding clients only. Removed: the voice stack (Qwen3-ASR-1.7B, Chatterbox TTS behind the Caddy
@@ -78,7 +93,7 @@ Tailscale (WireGuard, ACL tags) if clients leave the LAN or the network is share
 yamllint, `docker compose config` for both stacks (with the `.env.example` values), `promtool check config` and
 `promtool test rules` (`monitoring/prometheus/tests/`) using the box's own Prometheus image, gitleaks for secrets, and
 `scripts/lint-policy.py`, which knows this repo's rules: ports bind only to the LAN IP or loopback, vLLM keeps
-its API key (in the environment, not on the command line) and `--allowed-origins '[]'`, images are pinned, GPU util ≤ 0.60, monitoring has memory caps and log
+its API key (in the environment, not on the command line) and `--allowed-origins '[]'`, images are pinned, GPU util ≤ 0.75, monitoring has memory caps and log
 rotation, and `inventory.env` matches what is actually served (model, context, URL, Prometheus targets).
 Tools are pinned and fetched on demand (uvx, Docker), so the result doesn't depend on the workstation.
 `make deploy` depends on `make lint`; `make hooks` adds it as a pre-commit hook. Since the repo became public

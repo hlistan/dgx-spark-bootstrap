@@ -10,7 +10,7 @@
 - Operations: restart policy and healthcheck on inference; memory caps and log rotation on monitoring.
 - Consistency: inventory.env (what clients read) matches what the compose files actually serve, and Prometheus
   scrapes the same IP/host.
-- Safety rails from S4: LLM_GPU_UTIL ≤ 0.60 (0.70+ hung the box at startup).
+- Safety rails from S4: LLM_GPU_UTIL ≤ 0.75 (0.70+ hung nodes on the 2026-10 recipe; 0.72 since 2026-12-18).
 - Site leaks: no file that git would track contains a private (RFC 1918) address or a value from inventory.env.
   Site values belong in inventory.env and the .env files, which are gitignored.
 """
@@ -148,8 +148,8 @@ def main() -> int:
         if flag(cmd, "--max-model-len") != inv.get("SPARK_LLM_CONTEXT"):
             err(f"llm: --max-model-len {flag(cmd, '--max-model-len')} != inventory SPARK_LLM_CONTEXT")
         util = float(flag(cmd, "--gpu-memory-utilization") or 0)
-        if not 0 < util <= 0.60:
-            err(f"llm: --gpu-memory-utilization {util} outside (0, 0.60] (S4: 0.70+ hung the box)")
+        if not 0 < util <= 0.75:
+            err(f"llm: --gpu-memory-utilization {util} outside (0, 0.75] (S4: keep ~30 GB for OS and monitoring)")
         url = inv.get("SPARK_LLM_BASE_URL", "")
         published = {str(p.get("published")) for p in llm.get("ports", [])}
         m = re.match(r"http://([\d.]+):(\d+)/v1$", url)

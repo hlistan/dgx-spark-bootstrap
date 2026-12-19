@@ -7,7 +7,7 @@ Decisions: `../docs/decisions.md` (S4 model, S5 coding only, S6 exposure). Monit
 |---|---|---|---|
 | `llm` (`spark-llm`) | 8000 | `nvidia/Qwen3.8-27B-NVFP4` + DFlash2 drafter, served as `qwen3.8-27b` | OpenAI `/v1/chat/completions` — tools, thinking, vision, 256k ctx (NVIDIA recipe, S4) |
 
-Expected memory (128 GB unified): llm ≈ 73 GB (`LLM_GPU_UTIL=0.60`), ≥ 40 GB headroom. Disk: ≈ 50 GB for the image
+Expected memory (128 GB unified): llm ≈ 88 GB (`LLM_GPU_UTIL=0.72`), ≥ 25 GB headroom. Disk: ≈ 50 GB for the image
 and weights. First-time setup: about 30 min, mostly downloads and the first compile.
 
 Commands marked **[Spark]** run on the Spark in `~/spark/inference`, **[WS]** on the admin workstation in this repo.

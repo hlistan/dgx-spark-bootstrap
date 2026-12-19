@@ -18,7 +18,7 @@ It sets up:
 - **Lint gates.** Shell, Python, YAML, Compose, Prometheus rule tests, secret scanning and a policy check, run
   before every deploy.
 
-On our unit (DGX OS 7.6, 128 GB) the model uses about 73 GB of the unified memory, monitoring at most 2.4 GB, and the
+On our unit (DGX OS 7.6, 128 GB) the model uses about 88 GB of the unified memory, monitoring at most 2.4 GB, and the
 benchmark medians are 42 tok/s for one stream and 125 tok/s in total for four. The reasons behind each choice are in
 [docs/decisions.md](docs/decisions.md).
 

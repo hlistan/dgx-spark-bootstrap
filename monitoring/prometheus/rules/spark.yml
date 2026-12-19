@@ -104,6 +104,20 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "{{ $labels.model_name }} has {{ $value }} requests waiting for 5 min (max-num-seqs or KV bound)"
+      # Working set > KV pool: idle agent sessions lose their cached prefix and come back as ~100k-token cold
+      # prefills. Seen 2026-12-17/18: hit rate 95 % → 15–60 %, generation 50–76 → 13–17 tok/s (S4, 2026-12-18).
+      - alert: VllmPrefixCacheThrash
+        expr: >
+          sum by (model_name) (rate(vllm:prompt_tokens_cached_total[15m]))
+          / sum by (model_name) (rate(vllm:prompt_tokens_total[15m])) < 0.80
+          and max by (model_name) (max_over_time(vllm:kv_cache_usage_perc[15m])) > 0.85
+          and sum by (model_name) (rate(vllm:prompt_tokens_total[15m])) > 500
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: >-
+            {{ $labels.model_name }} prefix-cache hits {{ $value | humanizePercentage }} with KV > 85 % — too many
+            live agent sessions for the pool; lower the client session cap or compact contexts earlier
       - alert: VllmPreempting
         expr: increase(vllm:num_preemptions_total[10m]) > 0
         labels: { severity: warning }

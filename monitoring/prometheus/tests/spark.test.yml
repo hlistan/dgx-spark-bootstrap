@@ -85,3 +85,33 @@ tests:
           - exp_labels: { severity: critical, job: gpu, instance: "127.0.0.1:9835" }
             exp_annotations:
               summary: "GB10 telemetry incomplete: GPU likely needs a reset (Xid in kernel log) — reboot"
+
+  - name: prefix-cache thrash fires on low hits with a full KV pool, not on a cold start with room
+    interval: 1m
+    input_series:
+      # 1000 prompt tok/s; 95 % cached for 20 min, then 30 %
+      - series: 'vllm:prompt_tokens_total{model_name="m"}'
+        values: '0+60000x80'
+      - series: 'vllm:prompt_tokens_cached_total{model_name="m"}'
+        values: '0+57000x20 1140000+18000x60'
+      - series: 'vllm:kv_cache_usage_perc{model_name="m"}'
+        values: '0.6x20 0.95x60'
+      # same hit collapse, but KV never above 60 %: a new session, not eviction
+      - series: 'vllm:prompt_tokens_total{model_name="cold"}'
+        values: '0+60000x80'
+      - series: 'vllm:prompt_tokens_cached_total{model_name="cold"}'
+        values: '0+57000x20 1140000+18000x60'
+      - series: 'vllm:kv_cache_usage_perc{model_name="cold"}'
+        values: '0.6x80'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: VllmPrefixCacheThrash
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: VllmPrefixCacheThrash
+        exp_alerts:
+          - exp_labels: { severity: warning, model_name: m }
+            exp_annotations:
+              summary: >-
+                m prefix-cache hits 30% with KV > 85 % — too many live agent sessions for the pool; lower the
+                client session cap or compact contexts earlier

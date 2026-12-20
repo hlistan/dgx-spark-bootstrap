@@ -157,7 +157,7 @@ The full list of known limits, and how to report a vulnerability privately, is i
 | `analysis/` | `spark-bench.py`, `spark-analyze.py` and the crontab that `make schedule` installs |
 | `host/` | Steps that need sudo on the Spark: firewall unit, sysctl, the boot-race fix, the GPU-fault runbook |
 | `scripts/` | Client probes, the lint runner, the policy check, the template renderer, `github-settings.sh` (repository settings for a fork) |
-| `docs/` | `decisions.md` (numbered S1 to S8) and `daily-review.md` (a checklist for a daily operator or agent review) |
+| `docs/` | `decisions.md` (numbered S1 to S8), `daily-review.md` (a checklist for a daily operator or agent review) and `client-tuning.md` (what an agent client must do to keep the prefix cache warm and reach full speed) |
 | `inventory.env.example` | Template for the site inventory |
 | `.github/` | CI (the lint gates, OpenSSF Scorecard), Dependabot config, issue and pull request templates |
 

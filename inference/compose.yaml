@@ -55,6 +55,16 @@ services:
     # chunks are slower on GB10 (research_notes/2026-12-15).
     # --enable-prompt-tokens-details: responses carry usage.prompt_tokens_details.cached_tokens, so clients can log
     # per-request prefix-cache hits (client task list, 2026-12-18).
+    # --prefix-cache-retention-interval 16640 (10 hybrid blocks; 2026-12-20, S4): the default 0 keeps the GDN state
+    # only at the prompt tail and at shared-prefix junctions, so a prefix that changes anywhere earlier (an edited
+    # message, a dropped reasoning block) recomputes the whole prompt: 76 % of computed prompt tokens on 2026-12-19
+    # were cold prefills of 20k+ tokens, none after eviction. With periodic checkpoints the recompute starts at the
+    # last checkpoint before the change (≤ 16,640 tokens back). Must be a multiple of the 1664-token block (lint
+    # checks). Costs one state block per 16.6k cached tokens, ~10 % of the pool. LLM_PREFIX_RETENTION=0 in .env
+    # restores the old behaviour.
+    # LLM_DRAFT_SCHEDULE (unset by default, so the argv is the static k=7 one): a draft-length schedule by batch size
+    # for experiment E1, e.g. [[1,1,7],[2,3,5],[4,8,3]] = (from, to, k) with inclusive ranges, first range from 1.
+    # Set it in .env for the experiment window only, one experiment at a time (S4).
     # Video off (no client sends it; images keep the default 999). Set when the image was a dev build without the
     # 0.31.0 fixes for GHSA-vxqj-p4gw-9h4c / GHSA-894j-wg8m-63h8 (unbounded frame decoding, /tokenize is outside the
     # API key); 0.33 has them, and it stays off as defence in depth.
@@ -71,10 +81,11 @@ services:
       --async-scheduling
       --long-prefill-token-threshold 832
       --enable-prompt-tokens-details
+      --prefix-cache-retention-interval ${LLM_PREFIX_RETENTION:-16640}
       --enable-flashinfer-autotune
       --gpu-memory-utilization ${LLM_GPU_UTIL:-0.72}
       --kernel-config '{"linear_backend":"nvfp4_dynamic","nvfp4_dynamic_max_tokens":16,"unquantized_linear_backend":"flashinfer_cudnn","linear_backend_per_quant":{"fp8_w8a8":"cutlass"}}'
-      --speculative-config '{"method":"dflash","model":"z-lab/Qwen3.8-27B-DFlash2","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"standard"}'
+      --speculative-config '{"method":"dflash","model":"z-lab/Qwen3.8-27B-DFlash2","num_speculative_tokens":7${LLM_DRAFT_SCHEDULE:+,"num_speculative_tokens_per_batch_size":${LLM_DRAFT_SCHEDULE}},"draft_sample_method":"probabilistic","rejection_sample_method":"standard"}'
       --compilation-config '{"pass_config":{"fuse_act_quant":true},"max_cudagraph_capture_size":64}'
       --reasoning-parser qwen3
       --tool-call-parser qwen3_xml

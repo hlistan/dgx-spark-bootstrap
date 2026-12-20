@@ -63,9 +63,36 @@ half a hybrid block per step while others decode; `--enable-prompt-tokens-detail
 cached tokens. Rejected for now: CPU KV offload (`--kv-offloading-size`; on
 unified memory it is the same LPDDR5x, so it only adds copies, and hybrid + DFlash on 0.33 is unvalidated) and
 raising `--max-num-batched-tokens` (slower on GB10). The rest is client-side: a live-session cap, earlier compaction
-and a stable prompt prefix (research_notes/2026-12-18-kv-thrash.md). Rollback: `LLM_GPU_UTIL=0.60` in
+and a stable prompt prefix (`docs/client-tuning.md`). Rollback: `LLM_GPU_UTIL=0.60` in
 `~/spark/inference/.env`; if startup stalls in autotune for > 20 min, that is the first suspect. Alert
 `VllmPrefixCacheThrash` watches for a recurrence.
+
+**2026-12-20: `--prefix-cache-retention-interval 16640`; draft schedule as an opt-in.** After the 12-18 change
+eviction stopped (0 of 233 cold prefills followed KV ≥ 85 %), but cold prefills of 20k–250k tokens were still 76 % of
+all computed prompt tokens: prefix breaks on the client and new long contexts. While one runs (29–32 % of busy
+minutes) every stream drops from ~58 to ~9 tok/s. With the default interval 0 the hybrid cache keeps the GDN state
+only at the prompt tail and at shared-prefix junctions, so a change at any depth recomputes the whole prompt. The
+interval keeps one more state every 10 blocks, so the recompute starts at most 16,640 tokens before the change:
+a change at 90 % depth of a 150k prompt costs ~15–32k tokens instead of 150k, a change in the system prompt still
+costs all of it. The
+option, its `> 0` branch for Mamba groups (`reachable_block_mask`) and the CLI flag were read in the 26.11 image;
+`make lint` checks that the value is a multiple of the 1664-token block. Cost: about one block per 16.6k cached tokens
+(~10 % of the pool), so watch KV peak and `VllmPrefixCacheThrash`. Not validated upstream together with DFlash:
+after the restart check tool calls and output on a cache hit (the vllm#60174 symptoms in `inference/README.md`).
+Judge it over 2–3 days at similar traffic on the report's Load section: stalled share (30 % before), busy mean
+(43–44 tok/s) and computed prompt tokens per day. It does nothing for new sessions, compactions and changes near the
+top of the prompt, so cold prefills ≥ 20k that remain are those. Rollback: `LLM_PREFIX_RETENTION=0` in `~/spark/inference/.env`, then `make inference-up`.
+
+The same change adds `LLM_DRAFT_SCHEDULE` (unset = the static k=7 command, byte for byte) for experiment E1, draft
+length by batch size: `[[1,1,7],[2,3,5],[4,8,3]]`. DFlash2 accepts 79 / 58 / 42 / 30 / 22 / 16 / 12 % by position,
+so at 4+ streams the last positions mostly cost verify compute. Supported for `dflash` on the V2 Model Runner in this
+image (`_maybe_disable_dynamic_sd_for_v1`, startup log "Using V2 Model Runner"); lossless, since rejection sampling
+is unchanged. Not enabled: one server change at a time, A-B-B-A, and the retention interval goes first. Queue after
+it: E1, then block verification (E2), then MTP k=3 as a separate arm. Checked and rejected for throughput:
+bigger chunks, `--prefill-schedule-interval`, `--prefix-match-unit`, `--enable-mamba-shared-prefix-checkpoint` (needs
+MTP/EAGLE), CPU KV offload, util above 0.75 while eviction stays away. The decode ceiling is a client matter: 4
+streams at ~135k context top out near 58 tok/s (step ≈ 135 ms + 0.21 ms per 1k KV tokens in flight), and ~100 tok/s
+needs 6 streams at ≤ 64k or 8 at ≤ 90k. The client side of all this is `docs/client-tuning.md`.
 
 ## S5 — Coding only: one model, no voice, no fallback (2026-11-02)
 

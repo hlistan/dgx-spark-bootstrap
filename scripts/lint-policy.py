@@ -10,7 +10,9 @@
 - Operations: restart policy and healthcheck on inference; memory caps and log rotation on monitoring.
 - Consistency: inventory.env (what clients read) matches what the compose files actually serve, and Prometheus
   scrapes the same IP/host.
-- Safety rails from S4: LLM_GPU_UTIL ≤ 0.75 (0.70+ hung nodes on the 2026-10 recipe; 0.72 since 2026-12-18).
+- Safety rails from S4: LLM_GPU_UTIL ≤ 0.75 (0.70+ hung nodes on the 2026-10 recipe; 0.72 since 2026-12-18);
+  --prefix-cache-retention-interval is a multiple of the 1664-token hybrid block (vLLM refuses to start otherwise);
+  --speculative-config is valid JSON and a draft-length schedule, if set, starts at batch size 1 with sorted ranges.
 - Site leaks: no file that git would track contains a private (RFC 1918) address or a value from inventory.env.
   Site values belong in inventory.env and the .env files, which are gitignored.
 """
@@ -76,6 +78,34 @@ def check_image(svc: str, image: str | None) -> None:
     tag = ref.rsplit(":", 1)[1] if ":" in ref.rsplit("/", 1)[-1] else ""
     if not tag or tag in {"latest", "main", "master", "nightly", "dev"}:
         err(f"{svc}: image {image!r} is not pinned to a version tag")
+
+
+HYBRID_BLOCK = 1664  # tokens; vLLM log "Setting attention block size to 1664 tokens" for Qwen3.8-27B with fp8 KV
+
+
+def check_cache_and_drafter(cmd: list[str]) -> None:
+    """S4: values vLLM would reject only at startup, 10 minutes into a restart."""
+    retention = flag(cmd, "--prefix-cache-retention-interval") or "0"
+    if not retention.isdigit() or int(retention) % HYBRID_BLOCK:
+        err(f"llm: --prefix-cache-retention-interval {retention} is not a multiple of {HYBRID_BLOCK} (S4)")
+    try:
+        spec = json.loads(flag(cmd, "--speculative-config") or "")
+    except json.JSONDecodeError as e:
+        err(f"llm: --speculative-config is not valid JSON ({e}); check LLM_DRAFT_SCHEDULE")
+        return
+    sched = spec.get("num_speculative_tokens_per_batch_size")
+    if sched is None:
+        return
+    ok = (
+        isinstance(sched, list)
+        and sched
+        and all(
+            isinstance(e, list) and len(e) == 3 and all(isinstance(x, int) for x in e) and e[0] <= e[1] and e[2] >= 0
+            for e in sched
+        )
+    )
+    if not ok or sched[0][0] != 1 or any(a[1] >= b[0] for a, b in zip(sched, sched[1:], strict=False)):
+        err(f"llm: draft schedule {sched} must be [[from, to, k], …]: sorted, non-overlapping, first range from 1")
 
 
 PRIVATE_IP = re.compile(r"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b")
@@ -150,6 +180,7 @@ def main() -> int:
         util = float(flag(cmd, "--gpu-memory-utilization") or 0)
         if not 0 < util <= 0.75:
             err(f"llm: --gpu-memory-utilization {util} outside (0, 0.75] (S4: keep ~30 GB for OS and monitoring)")
+        check_cache_and_drafter(cmd)
         url = inv.get("SPARK_LLM_BASE_URL", "")
         published = {str(p.get("published")) for p in llm.get("ports", [])}
         m = re.match(r"http://([\d.]+):(\d+)/v1$", url)

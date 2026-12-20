@@ -89,6 +89,8 @@ Clients need `SPARK_API_KEY` and `SPARK_LLM_BASE_URL` / `SPARK_LLM_MODEL` / `SPA
   server default stays `xhigh`; a client can lower it per request.
 - Tools: `qwen3_xml` parser with auto tool choice; clients send OpenAI `tools` as usual.
 - Don't send `presence_penalty` (S4): sampling comes from the model's `generation_config.json`.
+- Agent clients with long sessions: follow [../docs/client-tuning.md](../docs/client-tuning.md). A changed system
+  prompt, tool list or `reasoning_effort` mid-session re-prefills the whole context and stalls every other stream.
 
 Containers on Docker Desktop reach the LAN through their host, so the Spark sees the host's IP. That IP must be
 in `SPARK_ALLOWED_IPS` if the firewall is installed. Firewall check (if installed): from a host **not** in the list,

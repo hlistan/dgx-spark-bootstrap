@@ -45,16 +45,48 @@ Also run `make check-monitoring` (needs no key) for scrape targets and firing al
 | Container restarts / OOM | Restarts or `OOMKilled` for any `spark-*` container | Too low `mem_limit` or a leak; propose a new limit in compose with the memory-budget impact (README: monitoring ≤ 2.4 GB) |
 | Disk | Root < 30 % free, or the 30-day projection runs out | Unused images, old HF revisions, Prometheus retention; give exact `docker image rm` / `hf cache` commands |
 | vLLM health | Errors in logs, preemptions > 0, KV peak > 85 %, queue p95 > 2 s, rejected > 0 | Compare with S4 limits (8 seqs, 256k ctx); recommend changes only with measurements |
-| Speculative decoding | DFlash2 acceptance < 40 % or tokens/step dropping over the week | Recheck `num_speculative_tokens` (S4 measured k=7 best); look for a newer drafter checkpoint |
+| Speculative decoding | DFlash2 acceptance < 40 % or tokens/step dropping over the week; last positions < 15 % (Load facts) | Recheck `num_speculative_tokens` (S4 measured k=7 best); look for a newer drafter checkpoint; experiment queue in `research_notes/2026-12-19-load-ceiling.md` |
 | Prefix cache | Hit rate < 70 % on agent traffic | Client prompt layout changed, or the cache is too small; correctness: vllm#60174 (S4) |
 | Benchmark drift | Any series > 10 % below its 14-run median, or a downward trend over 7 days | Correlate with temperature, clocks, memory, image or driver changes |
 | GPU fault | `NVRM` Xid (esp. 119) or `bad register read 0xbadf5600` in the kernel log, "GPU requires reset" in `nvidia-smi -q`, alert `SparkGpuTelemetryLost` | Reboot needed; runbook in `host/README.md` (official update guide + community reports) |
 | After a reboot | `spark-llm` not running, `cannot assign requested address` or name-resolution errors in its log; `llm-boot-start.sh` line in `cron.log` | Boot races with DHCP; `host/README.md` "Boot race" |
 | Scheduled jobs | Missing report/bench row for today, errors in `cron.log` | `make schedule`; check the textfile metrics folder permissions |
 
+## 2b. Load: what keeps generation below the target
+
+Goal: aggregate generation near **100 tok/s whenever the box is busy** (`SPARK_LOAD_TARGET`). The box report's
+**Load** section and **Load by hour** table measure the gap every day (method:
+`research_notes/2026-12-19-load-ceiling.md`). T1–T15 below are the client tasks in `docs/client-tuning.md`. Read the Load rows in this order and name the biggest loss as the load
+action:
+
+1. **Generation vs target:** busy share, busy mean, p10/p50/p90, and the Facts line *Gap to target*. The gap splits
+   into the decode ceiling (100 → flowing rate) and prefill stalls (flowing → busy mean). Work on the bigger one.
+2. **Prefill stalls** (share of busy minutes with engine steps > 0.5 s). A long-context prefill runs at ~0.9–1k tok/s
+   and every other stream drops to ~9 tok/s while it runs. Don't propose chunk-size changes for throughput: they move
+   the delay between requests but don't remove it (S4, `--max-num-batched-tokens`).
+3. **Cold prefills** (≥ 20k computed tokens) split by cause:
+   - **After KV ≥ 85 %, so eviction.** Client: token-budget session cap (T1/T2). Server: KV pool size (S4 util cap).
+   - **KV had room, so a prefix break or a new long context.** Client: T3–T8, and T13 logs to find which role or
+     event breaks the prefix (`docs/client-tuning.md`). Server: `--prefix-cache-retention-interval 16640` is on
+     since 2026-12-20 (S4), so a break recomputes from at most 16.6k tokens before the changed token, not from the
+     start. Cold prefills that are still ≥ 20k are then new sessions, compactions, or breaks early in the prompt
+     (system prompt, tools, `reasoning_effort`, edited old messages).
+   - Look at the hourly table: stalls that cluster at session starts (mornings, after a Pi restart) point to new
+     contexts. Stalls spread over busy hours point to breaks inside sessions.
+4. **Decode ceiling:** `step ≈ a + b·KV`. It says how many streams at what context per stream can reach the target.
+   With today's ~130k context per stream, 4 streams top out near 55–65 tok/s whatever the server does. Getting near
+   100 needs 6–8 streams at ≤ 64–90k each, plus a token-budget cap (T1) so they still fit the KV pool. That is a
+   client change, so propose it with these numbers.
+5. **Drafter acceptance by position** (Facts): if the last positions accept < 15 %, the experiment queue in the
+   research note (dynamic k, MTP) applies. Run one experiment per window, A-B-B-A, never two at once.
+
+Watch these in the Trends table day over day: busy mean, stalled share, cold-prefill tokens by cause, and context per
+stream. A server change counts as working only if the busy mean rises while traffic stays similar (requests and
+prompt tokens per day in Facts).
+
 ## 3. Upstream checks (web)
 
-Search, and fetch the primary page, for anything newer than the last review's date. Keep it to about 10 lookups.
+Search, and fetch the primary page, for anything newer than the last review's date. Keep it to about 12 lookups.
 
 1. **DGX OS / firmware / driver:** NVIDIA forum "DGX Spark Software Updates" announcements, the
    [OS and Component Update Guide](https://docs.nvidia.com/dgx/dgx-spark/os-and-component-update.html), DGX OS 7
@@ -68,7 +100,10 @@ Search, and fetch the primary page, for anything newer than the last review's da
    especially anything reachable through `/v1` or the multimodal path (S4, S6).
 4. **Model / recipe:** NVIDIA local-ai-inference-recipes and the NVIDIA DGX Spark forum for a newer Qwen3.8-27B
    recipe, drafter, or a stock single-Spark recipe for the S5 "revisit" candidates.
-5. **New stability reports:** forum threads from the last few days about GB10 hangs, power-offs, memory or thermal
+5. **Throughput levers:** vLLM releases and PRs since the last review that touch prefix caching for hybrid (GDN or
+   mamba) models, speculative decoding (DFlash, MTP, dynamic k) or scheduling. Also new Spark forum results for
+   Qwen3.8-27B at 4–8 streams. Map each one onto the experiment queue in `research_notes/2026-12-19-load-ceiling.md`.
+6. **New stability reports:** forum threads from the last few days about GB10 hangs, power-offs, memory or thermal
    problems that match this box's symptoms.
 
 ## 4. Write the report
@@ -83,8 +118,13 @@ Write `reports/daily/<YYYY-MM-DD>.md` (create the folder if needed):
 1. **<title>** — evidence (metric, value, trend) → proposed change (exact command or compose diff) → expected
    effect and risk → source (official/community link) → which S decision it touches.
 
+## Load (vs target <SPARK_LOAD_TARGET> tok/s)
+Busy mean → gap split (decode ceiling / prefill stalls) → cold-prefill tokens by cause → the worst hours → the one
+change that removes the biggest loss, with its expected tok/s gain from the step model.
+
 ## Trends (vs previous review)
-Decode / ctx32k / conc4 benchmark vs 14-run median; min MemAvailable; swap-out; restarts; disk free; TTFT p95.
+Busy-mean generation; stalled share; cold-prefill tokens (eviction / other); context per stream. Decode / ctx32k /
+conc4 benchmark vs 14-run median; min MemAvailable; swap-out; restarts; disk free; TTFT p95.
 
 ## Upstream
 New releases, advisories, recipes or issue reports since the last review, each with a link and "applies / doesn't

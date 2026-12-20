@@ -11,7 +11,7 @@ benchmark history (spark-bench.py) and a few local facts (docker, nvidia-smi), t
     python3 -I analysis/spark-analyze.py [--window 24h|7d] [--stdout]
 
 Stdlib only (python 3.12 on DGX OS). Thresholds are tuned to this box: GB10, 128 GB unified memory, one vLLM at
---gpu-memory-utilization 0.60, Qwen3.8-27B + DFlash2 (S4: ~23–37 tok/s single-stream decode).
+--gpu-memory-utilization 0.72, Qwen3.8-27B + DFlash2 (S4: ~23–37 tok/s single-stream decode).
 """
 
 import argparse
@@ -30,6 +30,7 @@ OUT = Path(os.environ.get("SPARK_REPORTS_DIR", Path.home() / "spark-reports"))
 INFERENCE_DIR = Path(os.environ.get("SPARK_INFERENCE_DIR", Path.home() / "spark/inference"))
 GiB = 1024**3
 KEEP_DAYS = 90
+LOAD_TARGET = float(os.environ.get("SPARK_LOAD_TARGET", 100))  # aggregate generation goal, tok/s (Load section)
 
 OK, INFO, WARN, FAIL = "ok", "info", "warn", "fail"
 LEVEL = {OK: 0, INFO: 1, WARN: 2, FAIL: 3}  # spark_analysis_check value; the dashboard maps it back to a colour
@@ -43,6 +44,8 @@ class Report:
         self.recs: list[str] = []
         self.advice: dict[str, str] = {}  # check → recommendation, for warn/fail rows
         self.facts: list[tuple[str, str]] = []
+        self.gauges: list[str] = []  # extra textfile lines (spark_load_*), one sample each
+        self.appendix: list[str] = []  # extra markdown after Facts (hourly load table)
 
     def add(self, section, check, status, detail, rec=None):
         self.rows.append((section, check, status, detail))
@@ -404,6 +407,204 @@ def performance(r: Report, w: str):
     r.facts.append(("GPU average", f"utilization {fmt(util and util * 100, '.0f', '%')}, power {fmt(pw, '.0f', ' W')}"))
 
 
+def qr(expr: str, start: float, end: float, step: int) -> dict[int, float]:
+    """Range query → {unix minute: value} for a single-series expression. Empty dict on no data or error."""
+    url = f"{PROM}/api/v1/query_range?" + urllib.parse.urlencode(
+        {"query": expr, "start": f"{start:.0f}", "end": f"{end:.0f}", "step": step}
+    )
+    try:
+        with urllib.request.urlopen(url, timeout=120) as resp:
+            res = json.load(resp)["data"]["result"]
+    except Exception:
+        return {}
+    out = {}
+    for t, v in res[0]["values"] if res else []:
+        x = float(v)
+        if x == x:
+            out[int(float(t))] = x
+    return out
+
+
+def load(r: Report, w: str):
+    """Where the generation rate goes, minute by minute: idle, stalled behind a prefill, or flowing at the decode
+    ceiling. Method and numbers: research_notes/2026-12-19-load-ceiling.md.
+
+    - Stalled = an engine step takes > 0.5 s. A step with a long-context prefill chunk takes ~1 s; a pure decode step
+      at 4 streams × ~130k context takes ~0.22 s. Step rate comes from the iteration histogram's count.
+    - T1–T15 in the advice are the client tasks in docs/client-tuning.md.
+    - Cold prefill = a minute in which ≥ 20k prompt tokens were computed (not served from the prefix cache). vLLM counts
+      them when the prefill finishes, so one event ≈ one request. Eviction-caused when KV was ≥ 85 % in the 30 min
+      before; otherwise the prefix broke on the client side (or the session is new).
+    - Decode ceiling: step_ms ≈ a + b·(KV tokens in flight), fitted on flowing minutes. Each step reads the weights
+      once (a) and every running token's KV (b), so long contexts cap tok/s no matter how many streams run. Flowing
+      minutes still carry each turn's small tail prefill (~6k tokens/min on 2026-12-19; agent traffic never has a
+      prefill-free minute), so this is the operating ceiling for agent turns, not a pure-decode roofline.
+    """
+    s = "Load"
+    secs = {"24h": 86400, "7d": 7 * 86400}[w]
+    end = dt.datetime.now().timestamp()
+    start, step = end - secs, 60  # 7d at 1 min = 10,080 points, under Prometheus' 11,000 limit
+    comp_expr = 'sum(rate(vllm:prompt_tokens_by_source_total{source="local_compute"}[1m]))'
+    if q1("count(vllm:prompt_tokens_by_source_total)") is None:  # images without the by-source counter
+        comp_expr = "sum(rate(vllm:prompt_tokens_total[1m])) - sum(rate(vllm:prompt_tokens_cached_total[1m]))"
+    ser = {
+        k: qr(e, start, end, step)
+        for k, e in {
+            "run": "sum(avg_over_time(vllm:num_requests_running[1m]))",
+            "gen": "sum(rate(vllm:generation_tokens_total[1m]))",
+            "steps": "sum(rate(vllm:iteration_tokens_total_count[1m]))",
+            "comp": comp_expr,
+            "kv": "max(max_over_time(vllm:kv_cache_usage_perc[1m]))",
+        }.items()
+    }
+    pool = next(
+        (float(m["kv_cache_size_tokens"]) for m, _ in q("vllm:cache_config_info") if "kv_cache_size_tokens" in m), None
+    )
+    busy = [t for t, v in ser["run"].items() if v >= 0.5 and t in ser["gen"]]
+    if len(busy) < 30:
+        r.add(s, "Generation vs target", INFO, f"only {len(busy)} busy minutes — load analysis skipped")
+        return
+    gen = ser["gen"]
+    stall = [t for t in busy if ser["steps"].get(t, 99) < 2]
+    flow = [t for t in busy if ser["steps"].get(t, 99) >= 2]
+    busy_set, stall_set = set(busy), set(stall)
+
+    def mean(ts, k="gen"):
+        xs = [ser[k][t] for t in ts if t in ser[k]]
+        return statistics.mean(xs) if xs else None
+
+    g_busy, g_stall, g_flow = mean(busy), mean(stall), mean(flow)
+    gq = statistics.quantiles([gen[t] for t in busy], n=10)
+    near = sum(gen[t] >= 0.8 * LOAD_TARGET for t in busy) / len(busy)
+    total_min = len(ser["run"]) or 1
+    r.add(
+        s,
+        "Generation vs target",
+        WARN if g_busy < 0.7 * LOAD_TARGET else OK,
+        f"busy {len(busy) / total_min:.0%} of the time; while busy mean {g_busy:.0f} tok/s, p10/p50/p90 "
+        f"{gq[0]:.0f}/{gq[4]:.0f}/{gq[8]:.0f}, ≥ {0.8 * LOAD_TARGET:.0f} tok/s {near:.0%} of busy minutes "
+        f"(target {LOAD_TARGET:.0f})",
+        "see the three Load rows below: the biggest loss is the one to fix first",
+    )
+
+    st_share = len(stall) / len(busy)
+    lost = (g_flow - g_stall) * st_share if g_flow is not None and g_stall is not None else 0
+    r.add(
+        s,
+        "Prefill stalls",
+        WARN if st_share > 0.10 else OK,
+        f"{st_share:.0%} of busy minutes at {fmt(g_stall, '.0f')} tok/s, against {fmt(g_flow, '.0f')} tok/s flowing; "
+        f"costs {lost:.0f} tok/s of the busy mean",
+        "cold prefills stall every stream (compute-bound, ~1 s per step at long context). Chunk size only moves the "
+        "delay around; the fix is fewer recomputed tokens (next row)",
+    )
+
+    comp = ser["comp"]
+    all_comp = sum(comp.values()) * step
+    ev = [(t, v * step) for t, v in comp.items() if v * step >= 20_000]
+    evict = [(t, c) for t, c in ev if max((ser["kv"].get(t - 60 * i, 0) for i in range(1, 31)), default=0) >= 0.85]
+    ev_tok, evict_tok = sum(c for _, c in ev), sum(c for _, c in evict)
+    sizes = sorted(c for _, c in ev)
+    r.add(
+        s,
+        "Cold prefills",
+        WARN if ev_tok > 0.25 * all_comp and len(ev) > secs / 86400 * 20 else OK,
+        f"{len(ev)} events ≥ 20k tokens, {ev_tok / 1e6:.1f} M of {all_comp / 1e6:.1f} M computed prompt tokens "
+        f"(median event {statistics.median(sizes) / 1e3 if sizes else 0:.0f}k); after KV ≥ 85 %: {len(evict)} "
+        f"events, {evict_tok / 1e6:.1f} M → "
+        + ("mostly eviction" if evict_tok > ev_tok / 2 else "mostly client prefix breaks or new sessions"),
+        "eviction: cap live sessions by token budget (client T1/T2). Prefix breaks: keep system prompt, tools and "
+        "reasoning_effort constant and history append-only (T4–T8), log cached_tokens per turn (T13) to find the "
+        "breaking client; compact before ~128k (T3)"
+        if evict_tok > ev_tok / 2
+        else "the KV pool had room, so the client changed the prefix or started a new long context: log cached_tokens "
+        "per turn (client T13) to find which role breaks it, then fix T4–T8; compact before ~128k (T3)",
+    )
+
+    pts = [
+        (ser["kv"][t] * pool / 1e3, 1000 / ser["steps"][t])
+        for t in flow
+        if pool and t in ser["kv"] and ser["steps"].get(t)
+    ]
+    run_flow = mean(flow, "run") or 0
+    alen = q1(
+        f"1 + sum(increase(vllm:spec_decode_num_accepted_tokens_total[{w}]))"
+        f" / sum(increase(vllm:spec_decode_num_drafts_total[{w}]))"
+    )
+    if len(pts) >= 30 and alen and run_flow:
+        mx, my = statistics.mean(p[0] for p in pts), statistics.mean(p[1] for p in pts)
+        var = sum((x - mx) ** 2 for x, _ in pts)
+        b = sum((x - mx) * (y - my) for x, y in pts) / var if var else 0
+        a = my - b * mx
+        ctx = mx / run_flow  # k tokens per running stream
+
+        def ceiling(n, c):
+            return n * alen * 1000 / (a + b * n * c)
+
+        def ctx_for_target(n):
+            c = (n * alen * 1000 / LOAD_TARGET - a) / (b * n) if b > 0 else None
+            return f"≤ {c:.0f}k" if c and c > 0 else "not reachable"
+
+        r.add(
+            s,
+            "Decode ceiling",
+            INFO,
+            f"step ≈ {a:.0f} ms + {b:.3f} ms per 1k KV tokens in flight; now {run_flow:.1f} streams × {ctx:.0f}k "
+            f"context × {alen:.2f} tokens/step → {ceiling(run_flow, ctx):.0f} tok/s at best. For {LOAD_TARGET:.0f} "
+            f"tok/s: context per stream {ctx_for_target(4)} at 4 streams, {ctx_for_target(6)} at 6, "
+            f"{ctx_for_target(8)} at 8",
+        )
+        r.facts.append(
+            (
+                "Gap to target (busy mean)",
+                f"{LOAD_TARGET:.0f} → {g_flow:.0f} decode ceiling at today's streams and context "
+                f"(−{LOAD_TARGET - g_flow:.0f}) → {g_busy:.0f} after prefill stalls (−{lost:.0f})",
+            )
+        )
+        r.gauges += [
+            f'spark_load_decode_step_seconds{{window="{w}",part="fixed"}} {a / 1000:.4f}',
+            f'spark_load_decode_step_seconds{{window="{w}",part="per_1k_kv_tokens"}} {b / 1000:.6f}',
+            f'spark_load_context_per_stream_tokens{{window="{w}"}} {ctx * 1000:.0f}',
+        ]
+
+    if w == "24h":
+        hours: dict[int, list[int]] = {}
+        for t in ser["run"]:
+            hours.setdefault(t - t % 3600, []).append(t)
+        r.appendix += [
+            "## Load by hour",
+            "",
+            "| Hour | Busy | Gen tok/s (busy) | Stalled | Cold prefill | KV peak |",
+            "|---|---|---|---|---|---|",
+        ]
+        for h, ts in sorted(hours.items()):
+            b = [t for t in ts if t in busy_set]
+            cold = sum(c for t, c in ev if h <= t < h + 3600)
+            r.appendix.append(
+                f"| {dt.datetime.fromtimestamp(h):%d %H}:00 | {len(b) / len(ts):.0%} | {fmt(mean(b), '.0f')} | "
+                f"{sum(t in stall_set for t in b) / len(b) if b else 0:.0%} | {cold / 1e6:.2f} M | "
+                f"{max((ser['kv'].get(t, 0) for t in ts), default=0):.0%} |"
+            )
+        r.appendix.append("")
+
+    pos = sorted(
+        (int(m.get("position", -1)), v)
+        for m, v in q(f"sum by (position) (increase(vllm:spec_decode_num_accepted_tokens_per_pos_total[{w}]))")
+    )
+    drafts = q1(f"sum(increase(vllm:spec_decode_num_drafts_total[{w}]))")
+    if pos and drafts:
+        r.facts.append(("Drafter acceptance by position", " / ".join(f"{v / drafts * 100:.0f}%" for _, v in pos)))
+    r.gauges += [
+        f'spark_load_generation_tokens_per_second{{window="{w}",state="busy"}} {g_busy:.2f}',
+        f'spark_load_generation_tokens_per_second{{window="{w}",state="flowing"}} {g_flow or 0:.2f}',
+        f'spark_load_generation_tokens_per_second{{window="{w}",state="stalled"}} {g_stall or 0:.2f}',
+        f'spark_load_share{{window="{w}",state="busy"}} {len(busy) / total_min:.4f}',
+        f'spark_load_share{{window="{w}",state="stalled"}} {st_share:.4f}',
+        f'spark_load_cold_prefill_tokens{{window="{w}",cause="eviction"}} {evict_tok:.0f}',
+        f'spark_load_cold_prefill_tokens{{window="{w}",cause="other"}} {ev_tok - evict_tok:.0f}',
+    ]
+
+
 def benchmark(r: Report):
     s = "Benchmark"
     csv = OUT / "bench.csv"
@@ -489,6 +690,7 @@ def render(r: Report) -> str:
             section = sec
         out.append(f"| {ICON[st]} | {check} | {detail.replace('|', '/')} |")
     out += ["", "## Facts", ""] + [f"- **{k}:** {v}" for k, v in r.facts] + [""]
+    out += r.appendix
     return "\n".join(out)
 
 
@@ -516,6 +718,19 @@ def metrics(r: Report) -> str:
             f'spark_analysis_check{{window="{w}",order="{i:02d}",section="{label(sec)}",check="{label(check)}",'
             f'result="{label(detail)}",advice="{label(r.advice.get(check, ""))}"}} {LEVEL[st]}'
         )
+    if r.gauges:
+        m += [
+            "# HELP spark_load_generation_tokens_per_second Mean generation per minute state (Load section).",
+            "# TYPE spark_load_generation_tokens_per_second gauge",
+            "# HELP spark_load_share Share of minutes: busy of all, stalled of busy.",
+            "# TYPE spark_load_share gauge",
+            "# HELP spark_load_cold_prefill_tokens Prompt tokens recomputed in cold prefills of 20k tokens or more.",
+            "# TYPE spark_load_cold_prefill_tokens gauge",
+            "# HELP spark_load_decode_step_seconds Fitted decode step time: fixed part and per 1k KV tokens in flight.",
+            "# TYPE spark_load_decode_step_seconds gauge",
+            "# HELP spark_load_context_per_stream_tokens Mean KV tokens per running stream while flowing.",
+            "# TYPE spark_load_context_per_stream_tokens gauge",
+        ] + r.gauges
     return "\n".join(m) + "\n"
 
 
@@ -534,6 +749,7 @@ def main():
     r = Report(a.window)
     stability(r, a.window)
     performance(r, a.window)
+    load(r, a.window)
     benchmark(r)
     housekeeping(r)
     text = render(r)
